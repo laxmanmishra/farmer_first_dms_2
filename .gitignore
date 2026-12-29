@@ -1,0 +1,7 @@
+data/
+node_modules/
+*.db
+*.db-*
+FIRST_LOGIN.txt
+dms_v2_backup_*.json
+.env

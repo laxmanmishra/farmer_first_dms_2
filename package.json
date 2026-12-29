@@ -1,0 +1,13 @@
+{
+  "name": "farmer-first-dms-v2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Farmer First dealer management system: web app, server and SQLite database",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
