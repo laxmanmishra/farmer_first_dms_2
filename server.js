@@ -286,7 +286,7 @@ const USER = {
 const V1 = {
   farmers: ["farmers", v => ({ id: v.id, name: v.name, mobile: v.mob, village: v.village, tehsil: v.tehsil, district: v.district })],
   enquiries: ["enq", v => ({ id: v.id, farmer: v.fid, date: v.date, status: v.life, salesman: v.cur, source: v.src, items: (v.lines || []).map(l => ({ category: l.c, item: l.item, qty: l.qty || 1 })), delivered: !!v.deliv, delivery_date: v.dd || "" })],
-  files: ["sdf", v => { const g = v.rg || {}; return { id: v.id, chassis: sql("SELECT v FROM records WHERE c='invs' AND v IS NOT NULL AND json_extract(v,'$.eid')=?").all(v.id).map(x => JSON.parse(x.v).reg).filter(Boolean), rto: g.rto || "", registration_no: g.rno || "", registration_date: g.rd || "", insurer: g.ico || "", policy_no: g.ipn || "", policy_from: g.is || "", policy_to: g.ie || "" }; }]
+  files: ["sdf", v => { const g = v.rg || {}; return { id: v.id, chassis: sql("SELECT v FROM records WHERE c='invs' AND v IS NOT NULL AND json_extract(v,'$.eid')=?").all(v.id).map(x => JSON.parse(x.v).reg).filter(Boolean), engine: (v.al || []).map(x => x.eng).filter(Boolean), rto: g.rto || "", registration_no: g.rno || "", registration_date: g.rd || "", insurer: g.ico || "", policy_no: g.ipn || "", policy_from: g.is || "", policy_to: g.ie || "" }; }]
 };
 const SW = `const C="ffdms-1";self.addEventListener("install",e=>self.skipWaiting());self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()));self.addEventListener("fetch",e=>{const u=new URL(e.request.url);if(e.request.method!="GET"||u.origin!=location.origin||u.pathname!="/")return;e.respondWith(fetch(e.request).then(r=>{if(r.ok){const c=r.clone();e.waitUntil(caches.open(C).then(k=>k.put("/",c)))}return r}).catch(()=>caches.match("/").then(r=>r||Response.error())))});`;
 
