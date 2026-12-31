@@ -116,15 +116,25 @@ const boss = s => has(s, "Owner", "General Manager"), hr = s => boss(s) || has(s
 const SALARY = ["basic", "hra", "al", "uan"];
 /* what a user gets for a record; undefined = hidden */
 function view(s, c, k, v) {
-  if (v == null || staffPay(s)) return v;
+  if (v == null) return v;
+  if (c === "urq") return v.by === s.id || v.to === s.id || boss(s) ? v : undefined;
+  if (c === "cdoc") return v.v === "all" || boss(s) || v.v === "mgr" && (cdocEdit(s) || acc(s) || has(s, "Sales Manager", "Service Manager", "Spare Parts Manager")) ? v : undefined;
+  if (staffPay(s)) return v;
   if (c === "emp" && k !== s.id) { const o = { ...v }; SALARY.forEach(f => delete o[f]); return o; }
   if (c === "pay") { const rows = (v.rows || []).filter(r => r.emp === s.id); return rows.length ? { ...v, rows } : undefined; }
   if (c === "adv") return v.emp === s.id || v.by === s.id ? v : undefined;
   return v;
 }
-const MANAGE = ["Owner", "General Manager", "Sales Manager", "Telecaller Manager", "HR Manager", "Head Accountant", "Accountant", "Service Manager", "Spare Parts Manager", "Document Manager", "Retail Manager", "Recovery Manager"];
+const MANAGE = ["Owner", "General Manager", "Sales Manager", "Telecaller Manager", "HR Manager", "Head Accountant", "Accountant", "Service Manager", "Spare Parts Manager", "Document Manager"];
 const became = (o, v, st) => v && v.st === st && (!o || o.st !== st);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/* Maker - Checker - Approver. Nobody takes two steps on one entry; only the Owner may, when nobody else is free. */
+const live = r => !!r && (r.st === "Waiting" || r.st === "Pending" || r.st === "Pending approval");
+/* a new check must be by this user, who is accounts staff and not the maker */
+const ckOk = (s, o, v) => !v || !v.ck || !!o && o.ck === v.ck || !!o && live(o) && v.ck === s.id && acc(s) && (o.by !== s.id || has(s, "Owner"));
+/* the approval of a checked entry */
+const apOk = (s, o) => !!o && !!o.ck && !o.rt && boss(s) && (has(s, "Owner") || o.by !== s.id && o.ck !== s.id);
+const ownerMade = o => { const e = o && val("emp", o.by); return !!e && (e.roles || []).includes("Owner"); };
 /* true = allowed. o is the saved record, v the new one (null = delete) */
 function may(s, c, k, o, v) {
   const owner = has(s, "Owner"), ha = has(s, "Head Accountant");
@@ -145,28 +155,54 @@ function may(s, c, k, o, v) {
     case "adv": if (became(o, v, "Approved")) return owner; return staffPay(s) || !!v && v.by === s.id && (!o || o.by === s.id);
     case "acs": case "acdo": case "acdc": case "bst": case "ldo": case "tac": case "acvn": case "fnr": case "fpr": case "ipr": return money(s) || !o && !!v;
     case "pyq":
-      if (!v) return false;
-      if (became(o, v, "Approved") || became(o, v, "Rejected")) return owner;
-      if (became(o, v, "Paid")) return owner || ha && !!o && o.st === "Approved";
-      return !o || same(o.o, v.o);
-    case "acx":
-      if (!v) return false;
-      if (o && o.st === "Approved" && v.amt !== o.amt) return false;
-      if (became(o, v, "Approved")) return owner || !v.vn && v.by !== s.id && (has(s, "General Manager") || ha && v.amt <= PETTY);
+      if (!v || !ckOk(s, o, v)) return false;
+      if (!o) return v.st === "Waiting" && !v.ck && v.by === s.id;
+      if (became(o, v, "Approved") || became(o, v, "Paid") && o.st === "Waiting") return apOk(s, o) && (owner || ownerMade(o));
+      if (became(o, v, "Rejected")) return acc(s) && (o.by !== s.id || owner);
+      if (became(o, v, "Paid")) return owner || ha && o.st === "Approved";
+      return same(o.o, v.o) || live(o) && !!o.rt && o.by === s.id;
+    case "acx": {
+      if (!v || !ckOk(s, o, v)) return false;
+      if (!o) return v.st === "Pending" && !v.ck;
+      if (o.st === "Approved" && v.amt !== o.amt) return false;
+      if (v.amt !== o.amt && !(o.rt && o.by === s.id)) return false;
+      if (became(o, v, "Approved")) return apOk(s, o) && (!v.vn || owner || ownerMade(o)) || !v.vn && v.amt <= PETTY && v.ck === s.id && acc(s) && (o.by !== s.id || owner);
       return true;
+    }
+    case "mcq":
+      if (!v || !ckOk(s, o, v)) return false;
+      if (!o) return v.st === "Waiting" && !v.ck && v.by === s.id && money(s);
+      if (!live(o)) return false;
+      if (became(o, v, "Approved")) return same([o.k, o.ref, o.v, o.dt, o.a, o.ap], [v.k, v.ref, v.v, v.dt, v.a, v.ap]) && (apOk(s, o) || v.ap === "" && ["dep", "bm"].includes(v.k) && v.ck === s.id && acc(s) && (o.by !== s.id || owner));
+      if (became(o, v, "Rejected")) return acc(s) && (o.by !== s.id || owner);
+      return same([o.k, o.v, o.dt, o.a, o.ap], [v.k, v.v, v.dt, v.a, v.ap]) || !!o.rt && o.by === s.id;
+    case "acpb": case "acin": return !!o || boss(s);
     case "acv": {
       if (!v) return owner;
+      if (!ckOk(s, o, v)) return false;
       const cust = v.ty === "Receipt" && v.pt === "Customer";
-      if (!o) return boss(s) || (v.st === "Pending approval" ? true : money(s) && !cust);
-      if (o.st === "Pending approval" && v.st === "Posted") return boss(s);
+      if (!o) return v.st === "Pending approval" ? !v.ck : money(s) && !cust && !v._p;
+      if (o.st === "Pending approval" && v.st === "Posted") return apOk(s, o);
+      if (o.st === "Pending approval" && (v.amt !== o.amt || v.ac !== o.ac)) return false;
       if (o.st === "Posted" && (v.amt !== o.amt || v.ty !== o.ty || v.ac !== o.ac)) return boss(s) || ha;
       return true;
     }
-    case "crq": return became(o, v, "Approved") ? boss(s) : !!v;
+    case "crq": return !!v && ckOk(s, o, v) && (became(o, v, "Approved") ? apOk(s, o) : true);
     case "sdf": return !(v && v.fa && v.fa.st === "Approved" && !(o && o.fa && o.fa.st === "Approved")) || boss(s);
+    case "urq": {   // Ask now: a manager asks, only that employee answers
+      if (!v) return false;
+      if (!o) return v.by === s.id && v.to !== s.id && v.st === "Sent" && has(s, ...ASKERS);
+      if (!same([o.by, o.to, o.tx, o.due], [v.by, v.to, v.tx, v.due])) return false;
+      if (["Accepted", "Done", "Refused"].includes(v.st) && v.st !== o.st) return o.to === s.id;
+      return o.to === s.id || o.by === s.id || boss(s);
+    }
+    case "vord": return !!v && (money(s) || boss(s)) && (o ? same(o.lines, v.lines) || boss(s) : boss(s));   // an order counts only after the approver's step
+    case "cdoc": return !!v && cdocEdit(s);
     default: return true;
   }
 }
+const ASKERS = ["Owner", "General Manager", "Sales Manager", "HR Manager", "Head Accountant", "Service Manager", "Spare Parts Manager", "Telecaller Manager"];
+const cdocEdit = s => hr(s) || has(s, "Document Manager", "Head Accountant");
 
 /* ---------- requests ---------- */
 const HEAD = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "SAMEORIGIN" };
@@ -344,6 +380,15 @@ async function firstRun() {
   const f = note(id + "  " + pw + "\nThe Owner must set a new password at the first sign-in. This file is removed after that.\n");
   console.log("First start. Owner login: " + id + "\nThe temporary password is in " + f);
 }
+/* roles that were merged: stored employees get the new name once */
+const OLDROLE = ["Recovery Manager", "Recovery Executive", "Retail Manager", "Retail Executive"];
+function mergeRoles() {
+  for (const x of sql("SELECT k,v FROM records WHERE c='emp' AND v IS NOT NULL").all()) {
+    const e = JSON.parse(x.v); if (!(e.roles || []).some(r => OLDROLE.includes(r))) continue;
+    e.roles = [...new Set(e.roles.map(r => OLDROLE.includes(r) ? "Loan and Recovery Executive" : r))];
+    tx(() => putRec("emp", x.k, e, "system"));
+  }
+}
 async function importFile(file) {
   const d = JSON.parse(fs.readFileSync(file, "utf8")), S = d && d.S;
   if (!d || d.app !== "ffdms2" || !S || !Array.isArray(S.emp) || !Array.isArray(S.farmers) || !S.emp.some(e => (e.roles || []).includes("Owner") && okSt(e))) throw new Error("This is not a DMS v2 backup file.");
@@ -381,7 +426,7 @@ async function main() {
   if (cmd === "import") return importFile(arg);
   if (cmd === "reset") { const id = String(arg || ""); if (!okSt(val("emp", id))) throw new Error("No active employee with ID " + id); const pw = tempPw(); await setPw(id, pw, 1); sql("UPDATE users SET tfa=NULL,tfa_last=0 WHERE id=?").run(id); sql("DELETE FROM sessions WHERE uid=?").run(id); console.log("Temporary password for " + id + ": " + pw); return; }
   if (cmd) throw new Error("Unknown command: " + cmd);
-  await firstRun(); backup(); setInterval(backup, 3600e3).unref();
+  await firstRun(); mergeRoles(); backup(); setInterval(backup, 3600e3).unref();
   const srv = http.createServer((req, res) => handle(req, res).catch(e => { if (!(e instanceof Bad)) console.error(now(), req.method, req.url.split("?")[0], e); if (res.headersSent) return res.destroy(); send(req, res, e instanceof Bad ? e.code : 500, { err: e instanceof Bad ? e.message : "Something went wrong on the server", ...(e.more || {}) }); }));
   srv.listen(PORT, HOST, () => console.log("DMS v2 is running on port " + PORT + ". Data folder: " + DATA));
   const stop = () => { srv.close(() => { db.close(); process.exit(0); }); srv.closeAllConnections(); }; process.on("SIGTERM", stop); process.on("SIGINT", stop);
