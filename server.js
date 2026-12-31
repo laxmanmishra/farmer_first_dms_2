@@ -135,6 +135,51 @@ const ckOk = (s, o, v) => !v || !v.ck || !!o && o.ck === v.ck || !!o && live(o) 
 /* the approval of a checked entry */
 const apOk = (s, o) => !!o && !!o.ck && !o.rt && boss(s) && (has(s, "Owner") || o.by !== s.id && o.ck !== s.id);
 const ownerMade = o => { const e = o && val("emp", o.by); return !!e && (e.roles || []).includes("Owner"); };
+/* purchase orders: the department head approves up to the limit, above it the General Manager or Owner */
+const PRH = { Sales: "Sales Manager", Telecalling: "Telecaller Manager", Service: "Service Manager", "Spare Parts": "Spare Parts Manager", Accounts: "Head Accountant", HR: "HR Manager", Office: "HR Manager" };
+const prLim = () => { const n = val("cfg", "prLim"); return typeof n === "number" && n >= 0 ? n : 50000; };
+const prHead = (s, dep) => { const c = (val("cfg", "prh") || {})[dep], e = c && val("emp", c); return e && ["Active", "Probation", "On Leave"].includes(e.st) ? c === s.id : !!PRH[dep] && has(s, PRH[dep]); };
+const lineSum = L => (L || []).reduce((n, l) => n + Math.round(l.q * (+l.rate || 0)), 0);
+const prFit = q => !!q.dt && Array.isArray(q.dt.lines) && q.dt.lines.length > 0 && q.a === lineSum(q.dt.lines) && (q.a <= prLim() || q.ap === "gm");
+function mayPr(s, o, v) {
+  if (!v) return false;
+  if (!o) return v.st === "Waiting" && !v.ck && v.by === s.id && prFit(v);
+  if (!live(o) || o.k !== v.k || o.by !== v.by) return false;
+  const can = (prHead(s, (o.dt || {}).dep) || boss(s)) && (o.by !== s.id || has(s, "Owner")), body = same([o.dt, o.a, o.ap, o.ref], [v.dt, v.a, v.ap, v.ref]);
+  if (became(o, v, "Approved")) {
+    if (!body || !can || o.rt) return false;
+    if (!o.ck) return v.ck === s.id && (boss(s) || o.ap !== "gm" && o.a <= prLim());
+    return v.ck === o.ck && boss(s) && (o.ck !== s.id || has(s, "Owner"));
+  }
+  if (became(o, v, "Rejected")) return can;
+  if (became(o, v, "Withdrawn")) return o.by === s.id;
+  if (o.rt && o.by === s.id) return !v.ck && prFit(v);
+  if (v.ck && v.ck !== o.ck) return body && !o.ck && v.ck === s.id && can;
+  if (v.rt && !o.rt || o.ck && !v.ck) return body && can;
+  return body && (v.ck || "") === (o.ck || "");
+}
+/* a new order must come from a purchase request that this user may finish, with the same total */
+function mayOrder(s, v) {
+  const q = v && v.pr && val("mcq", v.pr);
+  return !!q && q.k === "pr" && (live(q) || q.st === "Approved") && v.by === q.by && lineSum(v.lines) === q.a && (boss(s) || prHead(s, q.dt.dep) && q.ap !== "gm" && q.a <= prLim() && (q.by !== s.id));
+}
+/* uploaded papers: the check of a file is written by the person who checked it, never by the uploader (only the Owner may, when alone) */
+const filesOf = r => !r ? [] : [...Object.values(r.docs || {}).flat(), ...(r.xd || []), ...(r.im || [])].filter(x => x && x.id);
+function filesOk(s, o, v) {
+  const old = new Map(filesOf(o).map(x => [x.id, x]));
+  return filesOf(v).every(x => {
+    const p = old.get(x.id);
+    if (p && same(p.v, x.v) && p.by === x.by) return true;
+    if (!x.v) return p ? p.by === x.by && !p.v : x.by === s.id;
+    return (p ? p.by === x.by : x.by === s.id) && x.v.by === s.id && (x.by !== s.id || has(s, "Owner")) && has(s, "Owner", "General Manager", "Head Accountant", "Accountant", "Document Manager");
+  });
+}
+/* one check mark {s,by,at}: a new one is by this user, who may check and did not upload it */
+const DVR = ["Owner", "General Manager", "Head Accountant", "Accountant", "Document Manager"];
+const markOk = (s, a, b, by) => same(a, b) || !b || b.by === s.id && (by !== s.id || has(s, "Owner")) && has(s, ...DVR);
+const photosOk = (s, o, v) => Object.entries((v && v.iv) || {}).every(([i, x]) => { const p = ((o && o.iv) || {})[i]; return markOk(s, p && p.v, x && x.v, p ? p.by : (x || {}).by) && (!p || p.by === (x || {}).by) && (p || !x.by || x.by === s.id); });
+const itemsOf = o => (o.lines || []).map(l => [l.pid || "", l.cp || "", l.name || "", l.q, l.rate]);
+const setup = () => !!(val("cfg", "su") || {}).on;
 /* true = allowed. o is the saved record, v the new one (null = delete) */
 function may(s, c, k, o, v) {
   const owner = has(s, "Owner"), ha = has(s, "Head Accountant");
@@ -149,7 +194,8 @@ function may(s, c, k, o, v) {
       if (o && (o.roles || []).includes("Owner") && k !== s.id) return false;
       return k !== s.id || SALARY.every(f => same(o && o[f], v[f]));
     }
-    case "cfg": case "irate": case "pts": case "brm": case "br": case "plans": case "tm": case "tbm": return has(s, ...MANAGE);
+    case "cfg": if (k === "prLim" || k === "prh") return boss(s); return has(s, ...MANAGE);
+    case "irate": case "pts": case "brm": case "br": case "plans": case "tm": case "tbm": return has(s, ...MANAGE);
     case "bal": case "attClose": return hr(s);
     case "pay": return staffPay(s) && (!!v || hr(s));
     case "adv": if (became(o, v, "Approved")) return owner; return staffPay(s) || !!v && v.by === s.id && (!o || o.by === s.id);
@@ -170,6 +216,7 @@ function may(s, c, k, o, v) {
       return true;
     }
     case "mcq":
+      if (v && v.k === "pr" || o && o.k === "pr") return mayPr(s, o, v);
       if (!v || !ckOk(s, o, v)) return false;
       if (!o) return v.st === "Waiting" && !v.ck && v.by === s.id && money(s);
       if (!live(o)) return false;
@@ -188,7 +235,9 @@ function may(s, c, k, o, v) {
       return true;
     }
     case "crq": return !!v && ckOk(s, o, v) && (became(o, v, "Approved") ? apOk(s, o) : true);
-    case "sdf": return !(v && v.fa && v.fa.st === "Approved" && !(o && o.fa && o.fa.st === "Approved")) || boss(s);
+    case "sdf": { const a = (o && o.ho) || null, b = v && v.ho; if (b && !markOk(s, a && a.v, b.v, b.pb || b.by)) return false; return !(v && v.fa && v.fa.st === "Approved" && !(o && o.fa && o.fa.st === "Approved")) || boss(s); }
+    case "pdt": case "spp": return !v || photosOk(s, o, v);
+    case "att": return !v || !v.mv || same(o && o.mv, v.mv) || v.mv.by === s.id && v.emp !== s.id && (acc(s) || hr(s) || has(s, "Sales Manager"));
     case "urq": {   // Ask now: a manager asks, only that employee answers
       if (!v) return false;
       if (!o) return v.by === s.id && v.to !== s.id && v.st === "Sent" && has(s, ...ASKERS);
@@ -196,8 +245,34 @@ function may(s, c, k, o, v) {
       if (["Accepted", "Done", "Refused"].includes(v.st) && v.st !== o.st) return o.to === s.id;
       return o.to === s.id || o.by === s.id || boss(s);
     }
-    case "vord": return !!v && (money(s) || boss(s)) && (o ? same(o.lines, v.lines) || boss(s) : boss(s));   // an order counts only after the approver's step
-    case "cdoc": return !!v && cdocEdit(s);
+    case "sppo": case "vord": case "pord":   // an order is made only by the last approval; its items never change after that
+      if (!v) return false;
+      if (!o) return mayOrder(s, v) || c === "vord" && !v.pr && boss(s);
+      return same(itemsOf(o), itemsOf(v)) && (o.pn || "") === (v.pn || "") && (money(s) || boss(s) || c === "sppo" && has(s, "Spare Parts Manager") || prHead(s, o.dep || "")) && (boss(s) || same((o.lines || []).map(l => l.rq || 0), (v.lines || []).map(l => l.rq || 0)));
+    case "grn": {   // goods that arrived: received by the store, accounts or the department head, verified by the General Manager or Owner who did not receive them
+      if (!v) return false;
+      const od = v.po && val({ P: "sppo", V: "vord", O: "pord" }[v.k] || "sppo", v.po), own = has(s, "Spare Parts Manager") || acc(s) || boss(s) || !!od && !!od.dep && prHead(s, od.dep), body = r => [r.k, r.po, r.by, r.inv, r.d, r.loc || "", r.lines];
+      if (!o) return own && v.by === s.id && v.st === "To verify" && !v.vb;
+      if (o.st === "Verified") return same(o, v);
+      if (v.k !== o.k || v.po !== o.po || v.by !== o.by) return false;
+      if (became(o, v, "Verified")) return o.st === "To verify" && boss(s) && o.by !== s.id && v.vb === s.id && same(body(o), body(v)) && Array.isArray(v.cnt) && v.cnt.length === o.lines.length;
+      if (became(o, v, "Recount")) return boss(s) && o.by !== s.id && same(body(o), body(v));
+      return o.st === "Recount" && v.st === "To verify" && o.by === s.id;
+    }
+    case "spm":   // parts come into stock from a purchase only by the person who verified them or approved the bill
+      return !!o || !v || v.ty !== "In" || /^Job /.test(v.ref || "") || boss(s) || setup();
+    case "invs":   // a machine is in stock only after the General Manager or Owner has checked it; the person who entered it cannot do that
+      if (!v || v.st !== "In stock" || o && o.st !== "To verify") return true;
+      if (o) return boss(s) && (o.by !== s.id || owner);
+      return boss(s) || setup() || v.kind === "Implement" && !!v.reg;   // an implement line that is split into serial numbers
+    case "osl": return boss(s) || acc(s) || has(s, "Sales Manager", "Telecaller Manager", "Document Manager") && !!v;   // sales made before the app was started
+    case "enq": return !v || filesOk(s, o, v);
+    case "cdoc": return !!v && filesOk(s, o, v) && (cdocEdit(s) || !!o && acc(s) && same({ ...o, im: 0 }, { ...v, im: 0 }));
+    case "svt": {   // service targets: the Service Manager sets those of mechanics and advisors, the Owner and General Manager set all
+      if (boss(s)) return true;
+      const t = (v || o || {}).to, e = t && t !== "team" && val("emp", t), rl = (e && e.roles) || [];
+      return has(s, "Service Manager") && t !== s.id && (!o || !v || o.to === v.to) && (rl.includes("Mechanic") || rl.includes("Service Advisor")) && !rl.includes("Service Manager");
+    }
     default: return true;
   }
 }
