@@ -194,7 +194,7 @@ function may(s, c, k, o, v) {
       if (o && (o.roles || []).includes("Owner") && k !== s.id) return false;
       return k !== s.id || SALARY.every(f => same(o && o[f], v[f]));
     }
-    case "cfg": if (k === "prLim" || k === "prh") return boss(s); return has(s, ...MANAGE);
+    case "cfg": if (k === "prLim" || k === "prh" || k === "brm2") return boss(s); return has(s, ...MANAGE);
     case "irate": case "pts": case "brm": case "br": case "plans": case "tm": case "tbm": return has(s, ...MANAGE);
     case "bal": case "attClose": return hr(s);
     case "pay": return staffPay(s) && (!!v || hr(s));
@@ -265,6 +265,7 @@ function may(s, c, k, o, v) {
       if (!v || v.st !== "In stock" || o && o.st !== "To verify") return true;
       if (o) return boss(s) && (o.by !== s.id || owner);
       return boss(s) || setup() || v.kind === "Implement" && !!v.reg;   // an implement line that is split into serial numbers
+    case "vbr": return boss(s) || [o, v].every(b => !b || val("brm", b) === s.id || ((val("cfg", "brm2") || {})[b] || []).includes(s.id));   // village to branch: a Sales Manager only for his own branch
     case "osl": return boss(s) || acc(s) || has(s, "Sales Manager", "Telecaller Manager", "Document Manager") && !!v;   // sales made before the app was started
     case "enq": return !v || filesOk(s, o, v);
     case "cdoc": return !!v && filesOk(s, o, v) && (cdocEdit(s) || !!o && acc(s) && same({ ...o, im: 0 }, { ...v, im: 0 }));
