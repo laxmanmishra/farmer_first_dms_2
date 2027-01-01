@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, c TEXT NOT NULL, k TE
 CREATE INDEX IF NOT EXISTS history_ck ON history(c,k);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS counters(p TEXT PRIMARY KEY, n INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS rno(ser TEXT NOT NULL, n INTEGER NOT NULL, uid TEXT, at TEXT, ref TEXT, PRIMARY KEY(ser,n)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, algo TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, must INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, tfa TEXT, tfa_new TEXT, tfa_last INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions(h TEXT PRIMARY KEY, uid TEXT NOT NULL, seen INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY, data TEXT NOT NULL, by TEXT, at TEXT);
@@ -74,6 +75,33 @@ function nextId(p) {
       if (p !== "E" || !getRec("emp", id)) return id;
     }
   });
+}
+
+/* computer receipt numbers (cfg.rn): FF/26-27/00001. Given once, in order, kept in rno with the record that uses it */
+const RNO = /^([A-Z]{1,3}(?:-[A-Z0-9]{2,3})?(?:-[PM])?\/\d\d-\d\d\/)(\d{5,6})$/;
+const rnoOf = (c, v) => !v ? [] : c === "acv" ? [v.mr, v.pno] : c === "chq" ? [v.mr] : c === "sdf" ? [(v.mm || {}).no] : [];
+function nextNo(ser, uid) {
+  return tx(() => {
+    let m = sql("SELECT MAX(n) m FROM rno WHERE ser=?").get(ser).m || 0;
+    if (!m) for (const r of sql("SELECT c,v FROM records WHERE c IN ('acv','chq','sdf') AND v IS NOT NULL AND instr(v,?)>0").all(ser)) for (const x of rnoOf(r.c, JSON.parse(r.v))) { const q = RNO.exec(x || ""); if (q && q[1] === ser) m = Math.max(m, +q[2]); }
+    sql("INSERT INTO rno(ser,n,uid,at) VALUES(?,?,?,?)").run(ser, m + 1, uid, now());
+    return ser + String(m + 1).padStart(5, "0");
+  });
+}
+/* a number in a record never changes, and a new one must be given by the server and not be used by another record. A cleared cheque passes its number to the receipt */
+function rnoOk(c, k, o, v) {
+  const A = rnoOf(c, o), B = rnoOf(c, v);
+  for (let i = 0; i < Math.max(A.length, B.length); i++) {
+    const a = A[i] || "", b = B[i] || "", q = RNO.exec(b);
+    if (a === b) continue;
+    if (RNO.test(a)) return false;
+    if (!q) continue;
+    const r = sql("SELECT ref FROM rno WHERE ser=? AND n=?").get(q[1], +q[2]), me = c + ":" + k;
+    if (!r) return false;
+    if (r.ref && r.ref !== me) { const h = /^chq:(.+)$/.exec(r.ref), x = h && c === "acv" && val("chq", h[1]); if (!x || x.mr !== b) return false; }
+    sql("UPDATE rno SET ref=? WHERE ser=? AND n=?").run(me, q[1], +q[2]);
+  }
+  return true;
 }
 
 /* ---------- passwords, two-step codes, sessions ---------- */
@@ -196,7 +224,7 @@ function may(s, c, k, o, v) {
       if (o && (o.roles || []).includes("Owner") && k !== s.id) return false;
       return k !== s.id || SALARY.every(f => same(o && o[f], v[f]));
     }
-    case "cfg": if (k === "prLim" || k === "npx" || k === "prh" || k === "brm2") return boss(s); return has(s, ...MANAGE);
+    case "cfg": if (k === "prLim" || k === "npx" || k === "prh" || k === "brm2" || k === "rn") return boss(s); return has(s, ...MANAGE);
     case "irate": case "pts": case "brm": case "br": case "plans": case "tm": case "tbm": return has(s, ...MANAGE);
     case "bal": case "attClose": return hr(s);
     case "pay": return staffPay(s) && (!!v || hr(s));
@@ -227,11 +255,13 @@ function may(s, c, k, o, v) {
       return same([o.k, o.v, o.dt, o.a, o.ap], [v.k, v.v, v.dt, v.a, v.ap]) || !!o.rt && o.by === s.id;
     case "acpb": case "acin": return !!o || boss(s);
     case "acv": {
-      if (!v) return owner;
+      if (!v) return owner && !RNO.test(o.mr || "") && !RNO.test(o.pno || "");
       if (!ckOk(s, o, v)) return false;
       const cust = v.ty === "Receipt" && v.pt === "Customer";
       if (!o) return v.st === "Pending approval" ? !v.ck : money(s) && !cust && !v._p;
+      if (v.st !== o.st && (o.st === "Cancelled" || o.st === "Rejected")) return false;   // a cancelled receipt never comes back
       if (o.st === "Pending approval" && v.st === "Posted") return apOk(s, o);
+      if (cust && o.st === "Posted" && (v.st !== o.st && !boss(s) || v.party !== o.party || v.d !== o.d)) return false;
       if (o.st === "Pending approval" && (v.amt !== o.amt || v.ac !== o.ac)) return false;
       if (o.st === "Posted" && (v.amt !== o.amt || v.ty !== o.ty || v.ac !== o.ac)) return boss(s) || ha;
       return true;
@@ -333,7 +363,7 @@ function ops(s, list) {
     const cur = getRec(c, k), live = cur && cur.v != null, o = live ? JSON.parse(cur.v) : null;
     if (live && v != null && cur.v === JSON.stringify(v) || !live && v == null) return { ok: 1, rev: cur ? cur.rev : 0 };
     if (live && cur.rev !== (+op.base || 0)) { const w = view(s, c, k, o); return { conflict: 1, v: w === undefined ? null : w, rev: cur.rev }; }
-    if (!may(s, c, k, o, v)) return { denied: 1 };
+    if (!may(s, c, k, o, v) || !rnoOk(c, k, o, v)) return { denied: 1 };
     return { ok: 1, rev: putRec(c, k, v, s.id) };
   }));
 }
@@ -382,6 +412,7 @@ const POST = {
 const USER = {
   "/api/ops": (s, b) => ({ res: ops(s, b.ops) }),
   "/api/nid": (s, b) => { if (!/^[A-Z]{1,4}$/.test(b.p || "")) throw new Bad(400, "Bad request"); return { id: nextId(b.p) }; },
+  "/api/rno": (s, b) => { const c = val("cfg", "rn") || {}; if (!c.on) throw new Bad(400, "Computer receipt numbers are not switched on"); if (!RNO.test(b.k + "00001")) throw new Bad(400, "Bad request"); if (!money(s)) throw new Bad(403, "Your role cannot do this"); return { no: nextNo(b.k, s.id) }; },
   "/api/init": s => { if (!has(s, "Owner")) throw new Bad(403, "Only the Owner can do this"); setMeta("fresh", 0); return {}; },
   "/api/2fa/setup": s => { if (s.tfa) throw new Bad(400, "Two-step sign-in is already on"); const k = b32(crypto.randomBytes(20)); sql("UPDATE users SET tfa_new=? WHERE id=?").run(k, s.id); return { secret: k }; },
   "/api/2fa/enable": (s, b) => { const u = user(s.id), st = u.tfa_new && !u.tfa ? totpOk(u.tfa_new, b.code, 0) : 0; if (!st) throw new Bad(400, "The code is wrong. Enter the latest code from your app."); sql("UPDATE users SET tfa=tfa_new,tfa_new=NULL,tfa_last=? WHERE id=?").run(st, s.id); tx(() => audit(s.id, "Password", s.id, "Two-step sign-in turned on")); return {}; },
@@ -488,7 +519,7 @@ async function importFile(file) {
   const cred = S.cred || {}, plan = [];
   for (const e of S.emp) { const c = cred[e.id]; if (c && c.h && c.s) plan.push([e.id, "pbkdf2", c.s, c.h, c.must ? 1 : 0]); else { const pw = tempPw(), salt = rnd(16); plan.push([e.id, "scrypt", salt, await hashPw("scrypt", pw, salt), 1]); if (okSt(e)) list.push(e.id + "  " + pw + "  " + e.name); } }
   tx(() => {
-    db.exec("DELETE FROM records; DELETE FROM history; DELETE FROM users; DELETE FROM sessions; DELETE FROM counters");
+    db.exec("DELETE FROM records; DELETE FROM history; DELETE FROM users; DELETE FROM sessions; DELETE FROM counters; DELETE FROM rno");
     let rev = 0; const at = now(), ins = sql("INSERT OR REPLACE INTO records(c,k,v,rev,by,at) VALUES(?,?,?,?,'import',?)"), put = (c, k, v) => { ins.run(c, String(k), JSON.stringify(v), ++rev, at); n++; };
     for (const c of SYNC.recs) for (const it of c === "audit" ? (S[c] || []).slice().reverse() : S[c] || []) if (it && keyOf(c, it) != null) put(c, keyOf(c, it), it);
     for (const c of SYNC.objs) for (const [k, v] of Object.entries(S[c] || {})) if (v !== undefined) put(c, k, v);
