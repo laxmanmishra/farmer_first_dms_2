@@ -250,7 +250,7 @@ function may(s, c, k, o, v) {
       if (!v || !ckOk(s, o, v)) return false;
       if (!o) return v.st === "Waiting" && !v.ck && v.by === s.id && (money(s) || ["ob", "os"].includes(v.k) && has(s, ...OTM));
       if (!live(o)) return false;
-      if (became(o, v, "Approved")) return same([o.k, o.ref, o.v, o.dt, o.a, o.ap], [v.k, v.ref, v.v, v.dt, v.a, v.ap]) && (apOk(s, o) || v.ap === "" && ["dep", "bm"].includes(v.k) && v.ck === s.id && acc(s) && (o.by !== s.id || owner));
+      if (became(o, v, "Approved")) return same([o.k, o.ref, o.v, o.dt, o.a, o.ap], [v.k, v.ref, v.v, v.dt, v.a, v.ap]) && (apOk(s, o) || v.ap === "" && ["dep", "bm", "bt"].includes(v.k) && v.ck === s.id && acc(s) && (o.by !== s.id || owner));
       if (became(o, v, "Rejected")) return acc(s) && (o.by !== s.id || owner);
       return same([o.k, o.v, o.dt, o.a, o.ap], [v.k, v.v, v.dt, v.a, v.ap]) || !!o.rt && o.by === s.id;
     case "acpb": case "acin": return !!o || boss(s);
