@@ -145,7 +145,8 @@ const SALARY = ["basic", "hra", "al", "uan"];
 /* what a user gets for a record; undefined = hidden */
 function view(s, c, k, v) {
   if (v == null) return v;
-  if (c === "urq") return v.by === s.id || v.to === s.id || boss(s) ? v : undefined;
+  if (c === "urq") return v.by === s.id || v.to === s.id || boss(s) || has(s, "Receptionist") && desk(v) ? v : undefined;
+  if (c === "fdv" || c === "fdc" || c === "fdl") return front(s) ? v : undefined;
   if (c === "cdoc") return v.v === "all" || boss(s) || v.v === "mgr" && (cdocEdit(s) || acc(s) || has(s, "Sales Manager", "Service Manager", "Spare Parts Manager")) ? v : undefined;
   if (staffPay(s)) return v;
   if (c === "emp" && k !== s.id) { const o = { ...v }; SALARY.forEach(f => delete o[f]); return o; }
@@ -224,7 +225,7 @@ function may(s, c, k, o, v) {
       if (o && (o.roles || []).includes("Owner") && k !== s.id) return false;
       return k !== s.id || SALARY.every(f => same(o && o[f], v[f]));
     }
-    case "cfg": if (k === "prLim" || k === "npx" || k === "prh" || k === "brm2" || k === "rn" || k === "gdn" || k === "skd" || k === "ytg") return boss(s); return has(s, ...MANAGE);
+    case "cfg": if (k === "prLim" || k === "npx" || k === "prh" || k === "brm2" || k === "rn" || k === "gdn" || k === "skd" || k === "ytg" || k === "fdw") return boss(s); return has(s, ...MANAGE);
     case "pts": return boss(s);
     case "tgx": return boss(s) || has(s, "Sales Manager");
     case "tg": {   // targets: the company target by the General Manager or Owner; a Sales Manager for salesmen, and his own only when nobody above set it; a period that is over stays
@@ -281,11 +282,16 @@ function may(s, c, k, o, v) {
     case "att": return !v || !v.mv || same(o && o.mv, v.mv) || v.mv.by === s.id && v.emp !== s.id && (acc(s) || hr(s) || has(s, "Sales Manager"));
     case "urq": {   // Ask now: a manager asks, only that employee answers
       if (!v) return false;
-      if (!o) return v.by === s.id && v.to !== s.id && v.st === "Sent" && has(s, ...ASKERS);
+      if (!o) return v.by === s.id && v.to !== s.id && v.st === "Sent" && (has(s, ...ASKERS) || desk(v) && front(s));
       if (!same([o.by, o.to, o.tx, o.due], [v.by, v.to, v.tx, v.due])) return false;
       if (["Accepted", "Done", "Refused"].includes(v.st) && v.st !== o.st) return o.to === s.id;
-      return o.to === s.id || o.by === s.id || boss(s);
+      return o.to === s.id || o.by === s.id || boss(s) || desk(o) && has(s, "Receptionist") && v.st === "Closed";
     }
+    case "fdv": case "fdc": case "fdl":   // reception: visitors, phone calls, letters. Only the Owner or General Manager deletes; who wrote it and when never changes
+      if (!v) return boss(s);
+      if (!front(s)) return false;
+      if (!o) return v.by === s.id;
+      return v.by === o.by && (c === "fdl" || v.d === o.d) && (v.br === o.br || boss(s));
     case "sppo": case "vord": case "pord":   // an order is made only by the last approval; its items never change after that
       if (!v) return false;
       if (!o) return mayOrder(s, v, c) || c === "vord" && !v.pr && !v.np && boss(s);
@@ -332,7 +338,9 @@ function may(s, c, k, o, v) {
       if (v && v.st === "Received" && (!o || o.st !== "Received")) return setup() || !!o && o.st === "To verify" && boss(s) && v.vb === s.id && v.rb === o.rb && (o.rb !== s.id || owner) && same(o.lines, v.lines);
       return !(o && o.st === "Received") || boss(s);
     case "osl": return boss(s) || acc(s) || has(s, "Sales Manager", "Telecaller Manager", "Document Manager") && !!v;   // sales made before the app was started
-    case "enq": return !v || filesOk(s, o, v);
+    case "enq":
+      if (s.roles.every(r => r === "Receptionist") && (!v || o && !same([o.fid, o.own, o.cur, o.src, o.dp, o.deliv, o.lines], [v.fid, v.own, v.cur, v.src, v.dp, v.deliv, v.lines]))) return false;   // the reception adds an enquiry, and does not change it later
+      return !v || filesOk(s, o, v);
     case "cdoc": return !!v && filesOk(s, o, v) && (cdocEdit(s) || !!o && acc(s) && same({ ...o, im: 0 }, { ...v, im: 0 }));
     case "svt": {   // service targets: the Service Manager sets those of mechanics and advisors, the Owner and General Manager set all
       if (boss(s)) return true;
@@ -342,6 +350,8 @@ function may(s, c, k, o, v) {
     default: return true;
   }
 }
+/* messages sent by the reception, and who works with its registers */
+const desk = v => !!v.rf && ["fdv", "fdc", "fdl"].includes(v.rf.t), front = s => has(s, "Receptionist", "Owner", "General Manager", "Sales Manager", "Telecaller Manager", "Telecaller");
 const ASKERS = ["Owner", "General Manager", "Sales Manager", "HR Manager", "Head Accountant", "Service Manager", "Spare Parts Manager", "Telecaller Manager"];
 const cdocEdit = s => hr(s) || has(s, "Document Manager", "Head Accountant");
 
