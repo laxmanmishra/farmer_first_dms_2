@@ -224,7 +224,7 @@ function may(s, c, k, o, v) {
       if (o && (o.roles || []).includes("Owner") && k !== s.id) return false;
       return k !== s.id || SALARY.every(f => same(o && o[f], v[f]));
     }
-    case "cfg": if (k === "prLim" || k === "npx" || k === "prh" || k === "brm2" || k === "rn") return boss(s); return has(s, ...MANAGE);
+    case "cfg": if (k === "prLim" || k === "npx" || k === "prh" || k === "brm2" || k === "rn" || k === "gdn" || k === "skd") return boss(s); return has(s, ...MANAGE);
     case "irate": case "pts": case "brm": case "br": case "plans": case "tm": case "tbm": return has(s, ...MANAGE);
     case "bal": case "attClose": return hr(s);
     case "pay": return staffPay(s) && (!!v || hr(s));
@@ -285,11 +285,22 @@ function may(s, c, k, o, v) {
       if (!v) return false;
       const od = v.po && val({ P: "sppo", V: "vord", O: "pord" }[v.k] || "sppo", v.po), own = has(s, "Spare Parts Manager") || acc(s) || boss(s) || !!od && !!od.dep && prHead(s, od.dep), body = r => [r.k, r.po, r.by, r.inv, r.d, r.loc || "", r.lines];
       if (!o) return own && v.by === s.id && v.st === "To verify" && !v.vb;
-      if (o.st === "Verified") return same(o, v);
+      if (o.st === "Verified") return same(o, v) || boss(s) && same({ ...o, loc: 0 }, { ...v, loc: 0 });   // only the name of the place can change
       if (v.k !== o.k || v.po !== o.po || v.by !== o.by) return false;
       if (became(o, v, "Verified")) return o.st === "To verify" && boss(s) && o.by !== s.id && v.vb === s.id && same(body(o), body(v)) && Array.isArray(v.cnt) && v.cnt.length === o.lines.length;
       if (became(o, v, "Recount")) return boss(s) && o.by !== s.id && same(body(o), body(v));
       return o.st === "Recount" && v.st === "To verify" && o.by === s.id;
+    }
+    case "skc": {   // physical stock verification of a showroom or godown: differences are accepted by the General Manager or Owner who did not count
+      const nl = x => ({ ...x, loc: 0 }), diff = r => !r || ["mv", "ex"].some(k => (r[k] || []).length) || ["gv", "pv", "av"].some(k => (r[k] || []).some(x => x.s !== x.c));
+      if (!v) return o.st === "Open" && (o.by === s.id || boss(s));
+      if (!o) return v.by === s.id && v.st === "Open" && !v.r && !v.vb;
+      if (v.by !== o.by) return false;
+      if (o.st === "Closed") return same(o, v) || boss(s) && same(nl(o), nl(v));
+      if (o.st === "Open") return (o.by === s.id || boss(s)) && !v.vb && (v.st === "Open" || !!v.r && v.st === (diff(v.r) ? "To check" : "Closed"));
+      const ok = boss(s) && (o.by !== s.id || owner);
+      if (v.st === "Closed") return ok && v.vb === s.id && same(o.r, v.r) && o.loc === v.loc;
+      return v.st === "Open" ? ok : same(o, v) || boss(s) && same(nl(o), nl(v));
     }
     case "spm":   // parts come into stock from a purchase only by the person who verified them or approved the bill
       return !!o || !v || v.ty !== "In" || /^Job /.test(v.ref || "") || boss(s) || setup();
