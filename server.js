@@ -224,8 +224,17 @@ function may(s, c, k, o, v) {
       if (o && (o.roles || []).includes("Owner") && k !== s.id) return false;
       return k !== s.id || SALARY.every(f => same(o && o[f], v[f]));
     }
-    case "cfg": if (k === "prLim" || k === "npx" || k === "prh" || k === "brm2" || k === "rn" || k === "gdn" || k === "skd") return boss(s); return has(s, ...MANAGE);
-    case "irate": case "pts": case "brm": case "br": case "plans": case "tm": case "tbm": return has(s, ...MANAGE);
+    case "cfg": if (k === "prLim" || k === "npx" || k === "prh" || k === "brm2" || k === "rn" || k === "gdn" || k === "skd" || k === "ytg") return boss(s); return has(s, ...MANAGE);
+    case "pts": return boss(s);
+    case "tgx": return boss(s) || has(s, "Sales Manager");
+    case "tg": {   // targets: the company target by the General Manager or Owner; a Sales Manager for salesmen, and his own only when nobody above set it; a period that is over stays
+      if (boss(s)) return true;
+      if (!has(s, "Sales Manager")) return false;
+      const over = m => { const q = /^Q:/.test(m), [y, n] = m.replace(/^Q:/, "").split("-").map(Number); return new Date(Date.UTC(y, n - 1 + (q ? 3 : 1), 0)).toISOString().slice(0, 10) < new Date(Date.now() + 198e5).toISOString().slice(0, 10); };
+      return [o, v].every(t => !t || !over(t.m) && (t.scope === "Individual" || t.scope === "Manager" && t.to === s.id && t.by === s.id));
+    }
+    case "irate": return boss(s) || has(s, "HR Manager");
+    case "brm": case "br": case "plans": case "tm": case "tbm": return has(s, ...MANAGE);
     case "bal": case "attClose": return hr(s);
     case "pay": return staffPay(s) && (!!v || hr(s));
     case "adv": if (became(o, v, "Approved")) return owner; return staffPay(s) || !!v && v.by === s.id && (!o || o.by === s.id);
